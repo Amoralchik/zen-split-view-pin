@@ -1,0 +1,36 @@
+/* Split View Pin: pin button in the split view panel header */
+.zen-view-splitter-header-container toolbarbutton.zen-tab-pin-split-button {
+  list-style-image: url("chrome://browser/skin/zen-icons/pin.svg") !important;
+
+  & image {
+    width: 13px;
+    height: 13px;
+  }
+}
+
+.browserSidebarContainer[zen-split-anchored] .zen-view-splitter-header-container toolbarbutton.zen-tab-pin-split-button {
+  list-style-image: url("chrome://browser/skin/zen-icons/unpin.svg") !important;
+  opacity: 1;
+}
+
+/* Pin badge on the pinned tab in the sidebar */
+.tabbrowser-tab[zen-split-anchored] {
+  & .tab-content::after {
+    content: "";
+    flex-shrink: 0;
+    width: 12px;
+    height: 12px;
+    margin-inline-start: auto;
+    padding-inline-start: 4px;
+    background: url("chrome://browser/skin/zen-icons/pin.svg") center / contain no-repeat;
+    -moz-context-properties: fill, fill-opacity;
+    fill: currentColor;
+    opacity: 0.6;
+  }
+
+  /* Make room for the close button on hover, and hide the badge when only icons are shown */
+  &:hover .tab-content::after,
+  :root:not([zen-sidebar-expanded="true"]) & .tab-content::after {
+    display: none;
+  }
+}
