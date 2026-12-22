@@ -3,7 +3,7 @@
   "name": "Split View Pin",
   "description": "Pin a split view panel so it stays visible while you switch tabs. The tab you open shows up next to it.",
   "author": "Amoralchik",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "style": {
     "chrome": "chrome.css"
   },

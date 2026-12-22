@@ -7,7 +7,7 @@ folder into every browser window, the same way Sine does. Edit the mod and just
 restart the test browser to pick up changes.
 
 Usage:  python make_mod_test_build.py [--zen "C:\\Program Files\\Zen Browser"]
-Then:   run-mod-test.cmd
+Then:   run-mod-test.cmd, or run_selftest.py for the automatic tests
 """
 
 import argparse
@@ -29,7 +29,7 @@ pref("general.config.sandbox_enabled", false);
 
 # The first line of config.js must be a comment.
 CONFIG_JS = """// Split View Pin test loader (test build only, not part of the mod)
-const SVP_LOG = %(log)s;
+let SVP_LOG = %(log)s;
 function svpLog(text) {
   try {
     const file = Components.classes["@mozilla.org/file/local;1"]
@@ -49,6 +49,9 @@ try {
   const Services =
     globalThis.Services ||
     ChromeUtils.importESModule("resource://gre/modules/Services.sys.mjs").Services;
+  // Set by run_selftest.py.
+  SVP_LOG = Services.env.get("SPLIT_VIEW_PIN_LOG") || SVP_LOG;
+  const suite = Services.env.get("SPLIT_VIEW_PIN_SELFTEST");
   // Scripts must come from a chrome:// URL, so register the mod folder as a
   // chrome package (Sine and fx-autoconfig do the same).
   const manifest = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
@@ -73,16 +76,21 @@ try {
         subject.setTimeout(() => {
           const pin = subject.gZenSplitViewPin;
           log(pin ? "mod running v" + pin.version : "mod NOT running");
-          const flag = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
-          flag.initWithPath(%(selftest_flag)s);
-          if (pin && flag.exists()) {
-            flag.remove(false);
+          if (suite && !pin) {
+            log("SELFTEST FAILED (mod not running)");
+          }
+          if (suite && pin) {
             const scope = { window: subject, document: subject.document };
             Services.scriptloader.loadSubScriptWithOptions(
               "chrome://split-view-pin-test/content/test/selftest.js",
               { target: scope, ignoreCache: true }
             );
-            scope.splitViewPinSelfTest(subject, log).catch(e => log("selftest error: " + e));
+            scope
+              .splitViewPinSelfTest(subject, log, suite)
+              .catch(e => log("SELFTEST FAILED: " + e))
+              .then(() => Services.startup.quit(Ci.nsIAppStartup.eForceQuit));
+          } else if (suite) {
+            Services.startup.quit(Ci.nsIAppStartup.eForceQuit);
           }
         }, 5000);
       } catch (e) {
@@ -120,7 +128,6 @@ def main():
         CONFIG_JS % {
             "manifest": json.dumps(str(manifest)),
             "log": json.dumps(str(log_file)),
-            "selftest_flag": json.dumps(str(BUILD / "selftest")),
         },
         encoding="utf-8",
     )

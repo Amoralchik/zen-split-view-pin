@@ -2,7 +2,7 @@
 // @name           Split View Pin
 // @description    Pin a split view panel in Zen so it stays visible while you switch tabs.
 // @include        main
-// @version        0.1.0
+// @version        0.2.0
 // ==/UserScript==
 
 // Works as a Sine JS mod and as an fx-autoconfig script. It runs in the browser
@@ -12,19 +12,32 @@
 (function () {
   "use strict";
 
-  const VERSION = "0.1.0";
+  const VERSION = "0.2.0";
   const LOG = "[Split View Pin]";
 
   if (window.gZenSplitViewPin) {
     return;
   }
 
-  const PATCHED_METHODS = [
+  // Pinning can't work without these.
+  const REQUIRED_METHODS = [
     "updateSplitView",
     "removeTabFromGroup",
     "removeGroup",
     "splitTabs",
-    "_createHeader",
+  ];
+
+  // Called by the mod, not wrapped.
+  const USED_METHODS = [
+    "activateSplitView",
+    "calculateLayoutTree",
+    "getSplitNodeFromTab",
+    "resetTabState",
+  ];
+
+  // Wrapped when they exist. Without one of them only a detail is lost.
+  const OPTIONAL_METHODS = [
+    "_createHeader", // Zen 1.25 and older, see addActionsButton() for newer ones
     "toggleShortcut",
     "storeDataForSessionStore",
     "contextSplitTabs",
@@ -32,6 +45,11 @@
     "createEmptySplit",
     "updateContextMenuItems",
   ];
+
+  const PIN_TOOLTIP = "Pin this panel: it stays visible while you switch tabs";
+
+  // Next to Zen's own split view shortcuts (Ctrl+Alt+G/V/H/U).
+  const SHORTCUT = { modifiers: "accel,alt", key: "P" };
 
   class SplitViewPin {
     version = VERSION;
@@ -49,10 +67,15 @@
 
     constructor(splitter) {
       this.s = splitter;
-      for (const name of PATCHED_METHODS) {
-        if (typeof splitter[name] !== "function") {
-          throw new Error(`gZenViewSplitter.${name} is missing`);
-        }
+      // Check everything first, so a failed start leaves Zen untouched.
+      const exists = name => typeof splitter[name] === "function";
+      const missing = [...REQUIRED_METHODS, ...USED_METHODS].filter(
+        name => !exists(name)
+      );
+      if (missing.length) {
+        throw new Error(`gZenViewSplitter is missing ${missing.join(", ")}`);
+      }
+      for (const name of [...REQUIRED_METHODS, ...OPTIONAL_METHODS.filter(exists)]) {
         this.orig[name] = splitter[name].bind(splitter);
         splitter[name] = (...args) => this[name](...args);
       }
@@ -69,6 +92,14 @@
       )) {
         this.addPinButton(header, header.closest(".browserSidebarContainer"));
       }
+
+      const hasActions = this.addActionsButton();
+      if (!hasActions && !this.orig._createHeader) {
+        console.warn(LOG, "no place for the pin button, use the tab menu or shortcut");
+      }
+      this.addLayoutMenuItems();
+      this.addTabMenuItem();
+      this.addShortcut();
     }
 
     // ----- helpers ---------------------------------------------------------
@@ -119,7 +150,12 @@
     setAnchor(tab) {
       this.anchor = tab;
       tab.setAttribute("zen-split-anchored", "true");
-      tab.linkedBrowser
+      this.markAnchorPanel();
+    }
+
+    /** An unloaded tab only gets its panel once it's shown. */
+    markAnchorPanel() {
+      this.anchor?.linkedBrowser
         ?.closest(".browserSidebarContainer")
         ?.setAttribute("zen-split-anchored", "true");
     }
@@ -203,6 +239,7 @@
 
     pairWithAnchor(tab) {
       this.withoutTransition(() => this.doPair(tab));
+      this.markAnchorPanel();
     }
 
     doPair(tab) {
@@ -298,12 +335,18 @@
         return;
       }
       this.s.removeGroup(index, { keepAnchor: tab !== this.anchor });
+      // Zen 1.26 takes a leftover node for a tab that is still split.
+      this.s._tabToSplitNode?.delete(tab);
       if (gBrowser.selectedTab === tab) {
         tab.linkedBrowser.docShellIsActive = true;
       }
     }
 
     // ----- pin / unpin -----------------------------------------------------
+
+    canPin(tab) {
+      return !!tab && !tab.closing && !tab.hasAttribute("zen-empty-tab") && this.canSplit;
+    }
 
     toggle(tab) {
       tab = gZenGlanceManager.getTabOrGlanceParent(tab);
@@ -400,6 +443,16 @@
       });
     }
 
+    /** Shortcut: unpin when the pinned panel is on screen, otherwise pin this tab. */
+    toggleCurrent() {
+      const tab = gZenGlanceManager.getTabOrGlanceParent(gBrowser.selectedTab);
+      if (tab === this.anchor || this.isInPair(tab)) {
+        this.unpin();
+      } else if (this.canPin(tab)) {
+        this.toggle(tab);
+      }
+    }
+
     openUnpinMenu(button) {
       let popup = document.getElementById("zen-split-unpin-menu");
       if (!popup) {
@@ -432,13 +485,10 @@
       }
       const button = document.createXULElement("toolbarbutton");
       button.classList.add("zen-tab-pin-split-button");
-      button.setAttribute(
-        "tooltiptext",
-        "Pin this panel: it stays visible while you switch tabs"
-      );
+      button.setAttribute("tooltiptext", PIN_TOOLTIP);
       button.addEventListener("click", event => {
         event.stopPropagation();
-        const tab = gBrowser.getTabForBrowser(container.querySelector("browser"));
+        const tab = this.tabOfPanel(container);
         if (!tab) {
           return;
         }
@@ -450,6 +500,157 @@
       });
       const unsplit = header.querySelector(".zen-tab-unsplit-button");
       header.insertBefore(button, unsplit);
+    }
+
+    tabOfPanel(container) {
+      const browser = container?.querySelector("browser");
+      return (browser && gBrowser.getTabForBrowser(browser)) ?? null;
+    }
+
+    dotsOf(container) {
+      return document.querySelector(
+        `.zen-split-view-dots[zen-split-container="${CSS.escape(container.id)}"]`
+      );
+    }
+
+    /**
+     * Zen 1.26+: panels have no header, a shared actions popup opens from the
+     * dots in the corner of each panel.
+     */
+    addActionsButton() {
+      const panel = document.getElementById("zen-split-view-actions");
+      const actions = panel?.querySelector(".zen-split-view-actions");
+      if (!actions || typeof this.s.containerForCommand !== "function") {
+        return false;
+      }
+      const button = document.createXULElement("toolbarbutton");
+      button.id = "zen-split-view-actions-pin";
+      button.setAttribute("tooltiptext", PIN_TOOLTIP);
+      panel.addEventListener("popupshowing", event => {
+        if (event.target !== panel) {
+          return;
+        }
+        const id = document
+          .querySelector(".zen-split-view-dots[zen-split-actions]")
+          ?.getAttribute("zen-split-container");
+        const tab = this.tabOfPanel(id && document.getElementById(id));
+        const pinned = !!tab && tab === this.anchor;
+        button.toggleAttribute("pinned", pinned);
+        button.setAttribute("tooltiptext", pinned ? "Unpin this panel" : PIN_TOOLTIP);
+      });
+      button.addEventListener("command", event => {
+        event.stopPropagation();
+        // Also closes the actions popup.
+        const container = this.s.containerForCommand(event);
+        const tab = this.tabOfPanel(container);
+        if (!tab) {
+          return;
+        }
+        if (tab === this.anchor) {
+          this.openUnpinMenu(this.dotsOf(container) ?? container);
+        } else {
+          this.toggle(tab);
+        }
+      });
+      actions.prepend(button);
+      return true;
+    }
+
+    /** Zen 1.26+: the layout menu of the split button in a panel's toolbar. */
+    addLayoutMenuItems() {
+      const menu = document.getElementById("zen-split-view-layout-menu");
+      if (!menu) {
+        return;
+      }
+      let menuTab = null;
+      const add = (id, label, command) => {
+        const item = document.createXULElement("menuitem");
+        item.id = id;
+        item.setAttribute("label", label);
+        item.addEventListener("command", event => {
+          event.stopPropagation();
+          command();
+        });
+        menu.appendChild(item);
+        return item;
+      };
+      menu.appendChild(document.createXULElement("menuseparator"));
+      const pin = add("zen-split-layout-pin", "Pin This Panel", () => {
+        if (menuTab?.isConnected) {
+          this.toggle(menuTab);
+        }
+      });
+      const unpin = [
+        add("zen-split-layout-unpin-keep", "Unpin and Keep Split", () => this.unpin()),
+        add("zen-split-layout-unpin-out", "Unpin and Split Out", () =>
+          this.unpin({ keepSplit: false })
+        ),
+      ];
+      menu.addEventListener("popupshowing", event => {
+        if (event.target !== menu) {
+          return;
+        }
+        menuTab = this.tabOfPanel(
+          menu.triggerNode?.closest(".browserSidebarContainer")
+        );
+        const pinned = !!menuTab && menuTab === this.anchor;
+        pin.hidden = pinned;
+        for (const item of unpin) {
+          item.hidden = !pinned;
+        }
+      });
+    }
+
+    addTabMenuItem() {
+      const menu = document.getElementById("tabContextMenu");
+      if (!menu) {
+        return;
+      }
+      const contextTab = () =>
+        TabContextMenu.contextTab &&
+        gZenGlanceManager.getTabOrGlanceParent(TabContextMenu.contextTab);
+      const item = document.createXULElement("menuitem");
+      item.id = "context_zenPinSplitPanel";
+      item.addEventListener("command", () => {
+        const tab = contextTab();
+        if (tab) {
+          this.toggle(tab);
+        }
+      });
+      const after =
+        document.getElementById("context_zenShareSplitView") ??
+        document.getElementById("context_zenSplitTabs");
+      if (after?.parentNode === menu) {
+        after.after(item);
+      } else {
+        menu.appendChild(item);
+      }
+      menu.addEventListener("popupshowing", event => {
+        if (event.target !== menu) {
+          return;
+        }
+        const tab = contextTab();
+        const pinned = !!tab && tab === this.anchor;
+        item.setAttribute(
+          "label",
+          pinned ? "Unpin Split View Panel" : "Pin as Split View Panel"
+        );
+        item.hidden = !pinned && (!this.canPin(tab) || tab.multiselected);
+      });
+    }
+
+    addShortcut() {
+      const { modifiers, key } = SHORTCUT;
+      // A keyset is only picked up when it's added with its keys inside.
+      const keyset = document.createXULElement("keyset");
+      keyset.id = "zen-split-view-pin-keyset";
+      const element = document.createXULElement("key");
+      element.id = "zen-split-view-pin-toggle";
+      element.setAttribute("modifiers", modifiers);
+      element.setAttribute("key", key);
+      element.addEventListener("command", () => this.toggleCurrent());
+      keyset.appendChild(element);
+      document.getElementById("mainKeyset").after(keyset);
     }
 
     // ----- wrapped gZenViewSplitter methods --------------------------------
@@ -595,6 +796,25 @@
     }
   }
 
+  /** Tells the user the mod is off, instead of only logging it. */
+  function reportFailure(error) {
+    console.error(LOG, "failed to start:", error);
+    try {
+      gNotificationBox.appendNotification(
+        "zen-split-view-pin-failed",
+        {
+          label:
+            "Split View Pin doesn't work with this version of Zen and is turned off. " +
+            "Check for an update of the mod.",
+          priority: gNotificationBox.PRIORITY_WARNING_MEDIUM,
+        },
+        []
+      );
+    } catch (e) {
+      console.error(LOG, "couldn't show the notification:", e);
+    }
+  }
+
   let attempts = 0;
   function start() {
     const splitter = window.gZenViewSplitter;
@@ -602,7 +822,7 @@
       if (++attempts < 50) {
         setTimeout(start, 200);
       } else {
-        console.error(LOG, "gZenViewSplitter not found, is this Zen Browser?");
+        reportFailure(new Error("gZenViewSplitter not found, is this Zen Browser?"));
       }
       return;
     }
@@ -610,7 +830,7 @@
       window.gZenSplitViewPin = new SplitViewPin(splitter);
       console.info(LOG, `v${VERSION} loaded`);
     } catch (error) {
-      console.error(LOG, "failed to start:", error);
+      reportFailure(error);
     }
   }
 

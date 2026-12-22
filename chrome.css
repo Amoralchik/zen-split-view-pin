@@ -1,4 +1,13 @@
-/* Split View Pin: pin button in the split view panel header */
+/* Split View Pin: pin button in the panel actions popup (Zen 1.26+) */
+#zen-split-view-actions-pin {
+  list-style-image: url("chrome://browser/skin/zen-icons/pin.svg") !important;
+
+  &[pinned] {
+    list-style-image: url("chrome://browser/skin/zen-icons/unpin.svg") !important;
+  }
+}
+
+/* Pin button in the split view panel header (Zen 1.25 and older) */
 .zen-view-splitter-header-container toolbarbutton.zen-tab-pin-split-button {
   list-style-image: url("chrome://browser/skin/zen-icons/pin.svg") !important;
 

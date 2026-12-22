@@ -6,7 +6,9 @@ Pin a split view panel so it stays visible while you switch tabs. Whatever tab y
 
 ## Features
 
-- A 📌 **pin** button in every split view panel header.
+- A 📌 **pin** button on every split view panel: hover the dots in the panel's corner (Zen 1.26+), or use the panel header (older versions). On 1.26+ it's also in the panel's layout menu.
+- **Ctrl+Alt+P** (Cmd+Option+P on macOS) pins the current tab, or unpins and keeps the split.
+- Right-click any tab → **Pin as Split View Panel**. No split needed first: it opens next to the tab you're on, or next to the next tab you open.
 - While a panel is pinned, the tab you open appears next to it. The pinned panel keeps its side, size and direction, and new panels show up in place without animating.
 - In the sidebar, the pinned tab joins the tab you're on as a normal split group, with a small pin badge. The previous tab goes back to its own row, so the list doesn't shift.
 - Pin the other panel to move the pin; the split stays.
@@ -39,14 +41,14 @@ You can find your profile folder under `about:profiles`.
 
 ## Notes and limitations
 
-- Tested on Zen 1.24b. The mod hooks into Zen's internal split view code (`gZenViewSplitter`), so a Zen update can break it. If that happens, disable the mod and [open an issue](https://github.com/Amoralchik/zen-split-view-pin/issues).
+- Tested on Zen 1.27.1b. Zen 1.26 and newer need v0.2.0 or later of this mod. The mod hooks into Zen's internal split view code (`gZenViewSplitter`), so a Zen update can break it. If the mod can't start, it shows a notification and leaves Zen unchanged. In that case, check for an update or [open an issue](https://github.com/Amoralchik/zen-split-view-pin/issues).
 - One pinned tab at a time.
 - The pin isn't remembered after a restart. A pinned pair comes back as a regular split view.
 - In the sidebar, the pair isn't grouped when one tab is an Essential, a live folder item, or when a pinned tab is paired with an unpinned one. It still works on screen.
 
 ## Development
 
-`test/make_mod_test_build.py` makes a throwaway copy of your installed Zen that loads the mod straight from this folder, with its own profile, so your real browser isn't touched. `test/run-mod-test.cmd` starts it. Create an empty `test/build/selftest` file before starting it to run `test/selftest.js`; results go to `test/build/profile/split-view-pin-test.log`.
+`test/make_mod_test_build.py` makes a throwaway copy of your installed Zen that loads the mod straight from this folder, with its own profile, so your real browser isn't touched. `test/run-mod-test.cmd` starts it. `test/run_selftest.py` runs the automatic tests from `test/selftest.js` in headless browsers with temporary profiles. After a Zen update, run `make_mod_test_build.py` again first.
 
 This started as a proposal for Zen itself ([PR](https://github.com/zen-browser/desktop/pull/16736), [discussion](https://github.com/zen-browser/desktop/discussions/4821)). The team decided not to add it to the browser, so it lives on as a mod.
 
